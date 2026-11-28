@@ -197,7 +197,77 @@ def _profile_to_u_from_extracted(extracted: dict) -> dict | None:
         return None
 
 
-def _run_judgment(profile: dict, announcements: list, notices: dict, extracted: dict | None = None) -> dict:
+def _apply_overrides_to_u(u: dict, overrides: dict | None, profile: dict) -> dict:
+    """칩 overrides 값을 판정용 u dict에 덮어쓴다.
+
+    프론트엔드에서 사용자가 칩을 수정하면 get_match_response()가 profile에 반영하지만,
+    _run_judgment()는 AI 추출 원본(extracted._row)으로 u를 만들기 때문에 overrides가 무시됨.
+    이 함수가 profile(overrides 반영됨)의 최종값을 u에 복사한다.
+    """
+    if not overrides:
+        return u
+    u = dict(u)
+
+    # 나이: profile['age']['value']가 override된 최종값
+    age_val = profile.get('age', {}).get('value')
+    if 'age' in overrides:
+        u['만나이'] = age_val
+
+    # 창업 단계: profile['bizStage']['value'] → rule_judge 형식('예비창업'/'초기창업')
+    if 'bizStage' in overrides:
+        biz_stage = profile.get('bizStage', {}).get('value')
+        u['창업단계'] = biz_stage
+        # 창업예정지/사업장소재지도 단계에 맞게 재설정
+        loc = u.get('거주지')
+        # 사용자가 bizSigungu(창업예정 구)도 override했으면 그 값 사용
+        biz_sigungu_val = profile.get('bizSigungu', {}).get('value')
+        sido_val = profile.get('sido', {}).get('value')
+        if biz_sigungu_val and sido_val:
+            biz_loc = {'시도': sido_val, '시군구': biz_sigungu_val}
+        else:
+            biz_loc = loc
+        u['창업예정지'] = biz_loc if biz_stage == '예비창업' else None
+        u['사업장소재지'] = biz_loc if biz_stage == '초기창업' else None
+
+    # 업력 개월: profile['experienceMonths']['value']
+    if 'experienceMonths' in overrides:
+        u['업력_개월'] = profile.get('experienceMonths', {}).get('value')
+
+    # 거주지 구: profile['sigungu']['value']
+    if 'sigungu' in overrides or 'sido' in overrides:
+        sido_val = profile.get('sido', {}).get('value')
+        sigungu_val = profile.get('sigungu', {}).get('value')
+        u['거주지'] = {'시도': sido_val, '시군구': sigungu_val} if sido_val else None
+        # 창업예정지/사업장소재지 중 거주지 기반으로 만들어진 것 갱신 (bizSigungu override가 없을 때)
+        if 'bizStage' not in overrides:
+            biz_stage = u.get('창업단계')
+            u['창업예정지'] = u['거주지'] if biz_stage == '예비창업' else None
+            u['사업장소재지'] = u['거주지'] if biz_stage == '초기창업' else None
+
+    # 업종: profile['industryCategory']['value']
+    if 'industryCategory' in overrides:
+        ind_cat = profile.get('industryCategory', {}).get('value')
+        _CANON = {
+            '카페': '음식·카페', '커피': '음식·카페', '음식점': '음식·카페', '식당': '음식·카페',
+            '음식': '음식·카페', '외식': '음식·카페', '베이커리': '음식·카페',
+            'IT': 'IT·소프트웨어', '소프트웨어': 'IT·소프트웨어', '앱': 'IT·소프트웨어',
+            '개발': 'IT·소프트웨어', '스타트업': 'IT·소프트웨어', '플랫폼': 'IT·소프트웨어',
+            '제조': '공방·제조', '공방': '공방·제조', '핸드메이드': '공방·제조',
+            '도소매': '도소매·판매', '소매': '도소매·판매', '쇼핑몰': '도소매·판매',
+            '의류': '도소매·판매', '패션': '도소매·판매',
+            '디자인': '디자인·콘텐츠', '콘텐츠': '디자인·콘텐츠', '영상': '디자인·콘텐츠',
+            '생활서비스': '생활 서비스', '미용': '생활 서비스', '헤어': '생활 서비스',
+            '농식품': '식품 제조·농식품', '농업': '식품 제조·농식품', '식품': '식품 제조·농식품',
+            '음식·카페': '음식·카페', 'IT·소프트웨어': 'IT·소프트웨어', '공방·제조': '공방·제조',
+            '도소매·판매': '도소매·판매', '디자인·콘텐츠': '디자인·콘텐츠', '생활 서비스': '생활 서비스',
+            '식품 제조·농식품': '식품 제조·농식품', '첨단기술': '첨단기술', '기타': '기타',
+        }
+        u['업종'] = [_CANON.get(ind_cat, ind_cat)] if ind_cat else None
+
+    return u
+
+
+def _run_judgment(profile: dict, announcements: list, notices: dict, extracted: dict | None = None, overrides: dict | None = None) -> dict:
     """판정 엔진(주희님 rule_judge.py) 호출 → {pblancId: {signal, condition_texts}} 반환.
 
     - conds_gold30/ 에 조건 JSON이 있는 공고만 판정한다.
@@ -221,6 +291,8 @@ def _run_judgment(profile: dict, announcements: list, notices: dict, extracted: 
                 u = _profile_to_u_from_extracted(extracted)
         if u is None:
             u = _profile_to_u(profile)
+        # 칩 overrides를 판정 입력 u에 반영 (사용자가 칩을 수정했을 때)
+        u = _apply_overrides_to_u(u, overrides, profile)
         result_map = {}
         for a in announcements:
             pid = a.announcement_id
@@ -602,7 +674,7 @@ def get_match_response(request: SupportMatchRequest, session: Session, limit=TOP
     notices = _load_notices()
     # 판정 엔진 연결 준비: judgment_map은 주희님 판정 결과를 {pblancId: 판정결과} 형태로 받는다.
     # 현재는 판정 엔진이 미연결이므로 빈 dict. 연결 시 아래 _run_judgment()를 구현한다.
-    judgment_map = _run_judgment(profile, [a for _,a in candidates[:limit]], notices, extracted=extracted)
+    judgment_map = _run_judgment(profile, [a for _,a in candidates[:limit]], notices, extracted=extracted, overrides=request.overrides)
     results=[]
     for score,a in candidates[:limit]:
         program=_program(a,today)
