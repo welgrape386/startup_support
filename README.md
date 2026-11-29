@@ -223,7 +223,6 @@ pip install -r requirements.txt
 pip install kiwipiepy rank_bm25                      # retrieval dependencies
 
 cp .env.example .env
-python -m scripts.bootstrap_deployment               # first run only: DB + data
 uvicorn app.main:app --reload --port 8000
 ```
 
@@ -244,9 +243,7 @@ http://localhost:5173 에 접속합니다. 개발 서버가 `/api`를 `localhost
 ### 3. Tests
 
 ```bash
-npm run check:support                          # frontend logic
 cd backend && python -m pytest -q              # backend
-cd backend/ai_summary && python -m pytest -q   # AI summary (no API calls)
 ```
 
 <details>
