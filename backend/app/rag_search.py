@@ -13,7 +13,7 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
-DEFAULT_DIR = Path(__file__).resolve().parents[2] / 'rag' / '04_실험_시험+채점결과'
+DEFAULT_DIR = Path(__file__).resolve().parents[1] / 'rag' / '04_실험_시험+채점결과'
 RAG_DIR = Path(os.environ.get('RAG_DIR', DEFAULT_DIR))
 TOP_K = int(os.environ.get('SEARCH_TOP_K', '20'))      # 필터 이후 판정으로 넘길 개수
 POOL = int(os.environ.get('RAG_POOL', '100'))          # 필터 전에 RAG에서 받아 둘 개수 (마감·지역 필터로 많이 빠지므로 넉넉히)
